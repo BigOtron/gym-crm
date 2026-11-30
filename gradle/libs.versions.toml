@@ -2,6 +2,7 @@
 spring-boot = "4.1.1"
 swagger-annotations = "2.2.55"
 spring-cloud = "2025.1.4"
+cucumber = "8.1.0"
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
@@ -33,5 +34,17 @@ testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-jun
 testcontainers-mongodb = { module = "org.testcontainers:testcontainers-mongodb" }
 lombok = { module = "org.projectlombok:lombok" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+junit-platform-suite = { module = "org.junit.platform:junit-platform-suite" }
+cucumber-bom = { module = "io.cucumber:cucumber-bom", version.ref = "cucumber" }
+cucumber-java = { module = "io.cucumber:cucumber-java" }
+cucumber-spring = { module = "io.cucumber:cucumber-spring" }
+cucumber-picocontainer = { module = "io.cucumber:cucumber-picocontainer" }
+cucumber-junit-platform-engine = { module = "io.cucumber:cucumber-junit-platform-engine" }
+testcontainers = { module = "org.testcontainers:testcontainers" }
+activemq-client = { module = "org.apache.activemq:activemq-client" }
+mongodb-driver-sync = { module = "org.mongodb:mongodb-driver-sync" }
+jackson-databind = { module = "tools.jackson.core:jackson-databind" }
+assertj-core = { module = "org.assertj:assertj-core" }
+logback-classic = { module = "ch.qos.logback:logback-classic" }
 
 swagger-annotations = { module = "io.swagger.core.v3:swagger-annotations-jakarta", version.ref = "swagger-annotations" }

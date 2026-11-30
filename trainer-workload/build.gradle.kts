@@ -41,6 +41,12 @@ dependencies {
     testImplementation(libs.spring.boot.starter.webmvc.test)
     testImplementation(libs.spring.boot.starter.security.test)
     testImplementation(libs.activemq.broker)
+    // Cucumber component tests (BDD): features in src/test/resources/features, run by the JUnit Platform.
+    testImplementation(platform(libs.cucumber.bom))
+    testImplementation(libs.cucumber.java)
+    testImplementation(libs.cucumber.spring)
+    testImplementation(libs.cucumber.junit.platform.engine)
+    testImplementation(libs.junit.platform.suite)
     // A real MongoDB in Docker for the Spring tests (Docker must be running).
     testImplementation(libs.spring.boot.starter.data.mongodb.test)
     testImplementation(libs.spring.boot.testcontainers)

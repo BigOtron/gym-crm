@@ -1,0 +1,28 @@
+# Applied on top of compose.yml by the integration tests, so their stack runs next to a developer's own one:
+# no fixed container names, no published ports (Testcontainers reaches the services through its own proxy),
+# a network of its own, and image tags that don't replace the ones "docker compose up --build" makes.
+services:
+  postgres:
+    container_name: !reset null
+  activemq:
+    container_name: !reset null
+    ports: !reset []
+  mongodb:
+    container_name: !reset null
+    ports: !reset []
+  discovery-server:
+    container_name: !reset null
+    image: gymcrm-discovery-server:it
+    ports: !reset []
+  trainer-workload:
+    container_name: !reset null
+    image: trainer-workload:it
+    ports: !reset []
+  gym-crm:
+    container_name: !reset null
+    image: gym-crm:it
+    ports: !reset []
+
+networks:
+  gymcrm-net:
+    name: !reset null

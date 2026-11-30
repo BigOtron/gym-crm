@@ -37,7 +37,7 @@ and a MongoDB database:
 - Jackson 3 for JSON, Hibernate Validator for request validation
 - Swagger (OpenAPI 3) annotations for API documentation
 - SLF4J + Logback, Lombok
-- JUnit 5, Mockito, Spring MockMvc, Testcontainers
+- JUnit 5, Mockito, Spring MockMvc, Testcontainers, Cucumber 8 (BDD component and integration tests)
 - Docker
 
 ## Running
@@ -104,9 +104,10 @@ curl -i -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logou
 ### Tests
 
 ```bash
-./gradlew test                     # all three services
+./gradlew test                     # all three services: unit, Spring and Cucumber component tests
 ./gradlew check                    # tests + line coverage of at least 80% (JaCoCo) per service
 ./gradlew :trainer-workload:test   # one service
+./gradlew integrationTest          # Cucumber integration tests of the whole system (see "BDD tests" below)
 ```
 
 The tests use an in-memory H2 database, an in-memory ActiveMQ broker and no Eureka. Trainer Workload's Spring
@@ -570,12 +571,57 @@ trainer-workload: io.gymcrm.workload
 └── web                          controller, records, GlobalExceptionHandler, transaction id + call logging
 
 discovery-server: io.gymcrm.discovery.DiscoveryServerApplication (@EnableEurekaServer)
+
+integration-tests: io.gymcrm.it    Cucumber integration tests: Stack (compose.yml via Testcontainers), the step
+                                   definitions; features in src/test/resources/features
 ```
 
 Controllers never return entities: responses are built by `WebMapper`, so the JSON doesn't depend on the
 entity classes, and fields such as passwords can't leak by accident.
 
 ## Tests
+
+### BDD tests with Cucumber
+
+The behaviour of each service, and of the two together, is described in Gherkin feature files: plain-language
+scenarios (Given / When / Then) with the successful case and the failures. Each step is backed by Java code
+that drives the real system, so a scenario fails as soon as the behaviour it describes doesn't hold.
+
+**Component tests**: each service on its own, as a whole, with its real infrastructure where it's cheap and
+the other service replaced. They run with `./gradlew test`; the HTML report is in
+`build/reports/cucumber/` of each service.
+
+| Service | Features | How it runs |
+|---|---|---|
+| Gym CRM (`src/test/resources/features`) | `accounts`: register, log in, wrong password, missing name, no token. `reporting-trainings`: an added training sends an `ADD` message with the transaction id, deleting a trainee sends a `DELETE` per training, nothing is sent for an unknown trainer, an invalid duration or someone else's trainee. `reading-workload`: the trainer's minutes, an empty workload, the workload service down (503) or rejecting the token (502), a trainee may not read it (403). | Whole application on a random port (`GymCrmComponentTest`), H2, an in-memory broker whose queue the steps read; the Trainer Workload service is a stand-in that answers as each scenario says. |
+| Trainer Workload (`trainer-workload/src/test/resources/features`) | `processing-events`: the first training creates the summary, trainings are summed per month and year, deletes subtract (never below 0), the latest event updates the name and status, a `DELETE` for an unknown trainer changes nothing, events with a missing or invalid field and non-JSON messages go to the dead letter queue with the reason. `rest-api`: minutes per year and month, one month, an empty month, unknown trainer (404), invalid month (400), no token or a forged one (401), the wrong scope (403). | Whole service on a random port (`TrainerWorkloadComponentTest`), MongoDB in Docker (Testcontainers), an in-memory broker; the steps play Gym CRM: they put events on the queue and call the API with service tokens. |
+
+**Integration tests** (`integration-tests/`): both services together, exactly as `compose.yml` runs them
+(PostgreSQL, ActiveMQ, MongoDB, Eureka, Trainer Workload, Gym CRM). Testcontainers builds the images from the
+current code and starts the stack with a few changes (`integration-tests/src/test/resources/compose.it.yml`):
+no fixed container names or host ports, a network of its own, and image tags ending in `:it`. So it runs next
+to your own stack without touching it. The steps call Gym CRM like a client and check the result in Gym CRM,
+in MongoDB and on the dead letter queue.
+
+- `workload-across-services`: an added training shows up in the trainer's workload and in MongoDB, trainings
+  are summed per month and year, deleting a trainee removes their trainings, a training with an unknown trainer
+  reaches no workload, a message without a training date goes to the dead letter queue.
+- `outages`: trainings added while Trainer Workload or MongoDB is down are counted once it is back (nothing is
+  dead-lettered); while the broker is down Gym CRM refuses new trainings (503) and saves nothing, and works
+  again once the broker is back.
+
+```bash
+./gradlew integrationTest                                   # needs Docker; builds the images first
+./gradlew integrationTest -Dintegration.build=false         # reuse the images of the last run (only tests changed)
+./gradlew integrationTest -Dcucumber.features=classpath:features/outages.feature   # one feature
+```
+
+They are not part of `./gradlew build`, which stays fast. Building the images downloads Gradle and every
+dependency inside Docker, so the first run takes several minutes (more on a slow connection); after that the
+images come from Docker's cache. The report is in `integration-tests/build/reports/cucumber/integration.html`,
+and each service's log of the run in `integration-tests/build/logs/`.
+
+### Other tests
 
 - **Unit tests** (Mockito) for the services, the facade, the generators, the mapper, the request validation,
   the logging filters, the health indicators, the metrics, and the security services.
@@ -593,6 +639,8 @@ entity classes, and fields such as passwords can't leak by accident.
 - **`WorkloadMessagingIntegrationTest`** runs Gym CRM against an in-memory ActiveMQ broker: the exact message
   body and its transaction id, one `DELETE` per training when a trainee is deleted, and no message until the
   database transaction commits (none at all on a rollback).
+- **`BrokerRestartIntegrationTest`** stops a real (in-JVM) broker and starts it again: Gym CRM answers 503 while
+  it is down and sends again once it is back, without a restart of its own.
 - **`BrokerUnavailableIntegrationTest`** points Gym CRM at a broker that doesn't exist: adding a training answers
   503 and saves nothing, while the other endpoints and the health check keep working.
 - **`TrainerWorkloadIntegrationTest`** runs Gym CRM with the real workload client against a fake workload
@@ -630,6 +678,9 @@ entity classes, and fields such as passwords can't leak by accident.
   show the old total until the message has been processed.
 - While the broker is unreachable, adding a training holds its database connection for up to the broker's
   2 s connection timeout before answering 503.
+- After a broker restart in Docker, Gym CRM may still answer 503 for up to 30 s: the broker can come back with
+  a new IP address, and Java keeps a resolved host name for 30 s. Lowering that cache in the images (e.g.
+  `-Dsun.net.inetaddr.ttl=5`) would shorten it.
 
 - Failed-login counts and revoked tokens are kept in memory: they are lost on restart and not shared between
   instances. Running several instances would need a shared store such as Redis.
