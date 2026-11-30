@@ -3,18 +3,20 @@
 A REST API for a gym CRM: trainee and trainer profiles, the trainees' trainers, trainings and training types.
 A Spring Boot application secured with Spring Security and JWT, storing its data in PostgreSQL through Hibernate.
 
-The repository holds three services, each a Gradle project with its own Docker image, plus an ActiveMQ broker:
+The repository holds three services, each a Gradle project with its own Docker image, plus an ActiveMQ broker
+and a MongoDB database:
 
 | Service                  | Folder              | Port | What it does                                                         |
 |--------------------------|---------------------|------|----------------------------------------------------------------------|
 | Gym CRM                  | `/` (root)          | 8080 | The main API. Reports every added or deleted training.               |
-| Trainer Workload         | `trainer-workload/` | 8081 | Sums each trainer's training minutes per month (in-memory database). |
+| Trainer Workload         | `trainer-workload/` | 8081 | Sums each trainer's training minutes per month, stored in MongoDB.   |
 | Eureka Discovery Server  | `discovery-server/` | 8761 | The registry where the other two register and find each other.      |
 | ActiveMQ Classic broker  | (Docker image)      | 61616, console 8161 | Carries added and deleted trainings to Trainer Workload. |
+| MongoDB 8                | (Docker image)      | 27017 | Trainer Workload's database: one document per trainer.             |
 
 ```
                  writes (asynchronous): an ADD or DELETE message per training, JSON + transactionId
- client ──► Gym CRM ──► ActiveMQ queue "trainer-workload.updates" ──► listener in Trainer Workload
+ client ──► Gym CRM ──► ActiveMQ queue "trainer-workload.updates" ──► listener in Trainer Workload ──► MongoDB
                │                                       invalid messages ─► "trainer-workload.updates.DLQ"
                │
                │  reads (synchronous): where is "trainer-workload"? ──► Eureka ◄── registers ──┐
@@ -31,10 +33,11 @@ The repository holds three services, each a Gradle project with its own Docker i
 - Spring Boot Actuator, Micrometer with Prometheus
 - Spring Cloud: Netflix Eureka (discovery), Spring Cloud LoadBalancer, Circuit Breaker with Resilience4j
 - Spring JMS with Apache ActiveMQ Classic 6 (asynchronous messaging, dead letter queue)
+- Spring Data MongoDB with MongoDB 8 (document per trainer, `$jsonSchema` validation, indexes)
 - Jackson 3 for JSON, Hibernate Validator for request validation
 - Swagger (OpenAPI 3) annotations for API documentation
 - SLF4J + Logback, Lombok
-- JUnit 5, Mockito, Spring MockMvc
+- JUnit 5, Mockito, Spring MockMvc, Testcontainers
 - Docker
 
 ## Running
@@ -106,15 +109,15 @@ curl -i -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logou
 ./gradlew :trainer-workload:test   # one service
 ```
 
-The tests use an in-memory H2 database, an in-memory ActiveMQ broker and no Eureka, so nothing else needs to
-run. Coverage reports are in
-`build/reports/jacoco/test/html` of each service.
+The tests use an in-memory H2 database, an in-memory ActiveMQ broker and no Eureka. Trainer Workload's Spring
+tests also need a real MongoDB, which Testcontainers starts in Docker (`mongo:8.0`, once per run), so **Docker
+must be running** for `./gradlew test`. Coverage reports are in `build/reports/jacoco/test/html` of each service.
 
 ### All three services without Docker
 
 ```bash
 ./gradlew bootJar
-docker compose up -d activemq                                  # the broker, on localhost:61616
+docker compose up -d activemq mongodb                          # the broker (localhost:61616) and MongoDB (27017)
 java -jar discovery-server/build/libs/discovery-server.jar     # http://localhost:8761
 java -jar trainer-workload/build/libs/trainer-workload.jar     # registers as TRAINER-WORKLOAD
 ./gradlew bootRun                                              # Gym CRM (local profile, needs PostgreSQL)
@@ -123,7 +126,8 @@ java -jar trainer-workload/build/libs/trainer-workload.jar     # registers as TR
 The local profiles of Gym CRM and Trainer Workload share a development-only service-token secret; on servers
 both get the same `WORKLOAD_JWT_SECRET`. Both connect to the broker at `ACTIVEMQ_URL` (default
 `tcp://localhost:61616`) as `ACTIVEMQ_USER` / `ACTIVEMQ_PASSWORD`; the compose file sets these for the
-`activemq` container.
+`activemq` container. Trainer Workload's `local` profile connects to the compose MongoDB with its
+development-only user; elsewhere set `MONGODB_URI`.
 
 ## Running in Docker
 
@@ -135,7 +139,7 @@ because the Gradle build spans the three folders.
 ### Everything with Docker Compose (`compose.yml`)
 
 ```bash
-docker compose up -d --build       # postgres, activemq, discovery-server, trainer-workload, gym-crm on gymcrm-net
+docker compose up -d --build       # postgres, activemq, mongodb, discovery-server, trainer-workload, gym-crm
 docker compose ps                  # wait until every service shows "(healthy)"
 ```
 
@@ -145,13 +149,19 @@ docker compose ps                  # wait until every service shows "(healthy)"
 - Containers talk to the database and to Eureka by their compose service names (`postgres`,
   `discovery-server`). Gym CRM calls the workload service by its Eureka name, `http://trainer-workload`; the
   load balancer looks up the instance's current address in Eureka. No IP address is written anywhere.
-- Start-up order: the workload service and Gym CRM wait until Eureka and the broker (and Gym CRM until
-  PostgreSQL) pass their health checks, not just until the containers started. Gym CRM doesn't wait for the
-  workload service.
+- Start-up order: the workload service and Gym CRM wait until Eureka and the broker (the workload service
+  also until MongoDB, Gym CRM until PostgreSQL) pass their health checks, not just until the containers
+  started. Gym CRM doesn't wait for the workload service.
+- MongoDB: on its first start (empty volume) `docker/mongodb/create-workload-user.js` creates the user
+  `workload`, which may only use the database `trainer-workload`. The service connects as that user, not as
+  the administrator. MongoDB is healthy once that user can log in.
 - Ports and secrets can be changed: `APP_PORT`, `WORKLOAD_PORT`, `EUREKA_PORT`, `ACTIVEMQ_CONSOLE_PORT`,
-  `WORKLOAD_JWT_SECRET`, `ACTIVEMQ_USER`, `ACTIVEMQ_PASSWORD`, `ACTIVEMQ_WEB_USER`, `ACTIVEMQ_WEB_PASSWORD`
-  (e.g. in a `.env` file next to `compose.yml`).
-- The broker keeps its messages in the `activemq-data` volume, so queued trainings survive a restart.
+  `MONGO_PORT`, `WORKLOAD_JWT_SECRET`, `ACTIVEMQ_USER`, `ACTIVEMQ_PASSWORD`, `ACTIVEMQ_WEB_USER`,
+  `ACTIVEMQ_WEB_PASSWORD`, `MONGO_ROOT_USER`, `MONGO_ROOT_PASSWORD`, `MONGO_WORKLOAD_USER`,
+  `MONGO_WORKLOAD_PASSWORD` (e.g. in a `.env` file next to `compose.yml`). The MongoDB users are created only
+  on the first start: after changing them, recreate the volume (`docker compose down -v`).
+- The broker keeps its messages in the `activemq-data` volume and MongoDB its documents in `mongodb-data`, so
+  queued trainings and the workloads survive a restart.
 
 Try the integration:
 
@@ -183,6 +193,26 @@ docker compose logs trainer-workload | grep "dead letter"
 docker compose restart discovery-server
 ```
 
+Look at the MongoDB documents (as the service's user):
+
+```bash
+docker exec -it gymcrm-mongodb mongosh \
+  "mongodb://workload:docker-demo-only-mongo-password@localhost:27017/trainer-workload"
+db.trainer_workloads.find({ trainerUsername: "Anna.Lee" })          # the trainer's document
+db.trainer_workloads.getIndexes()                                   # _id, trainerUsername (unique), name
+db.trainer_workloads.find({ trainerFirstName: "Anna", trainerLastName: "Lee" })
+  .explain().queryPlanner.winningPlan                               # IXSCAN on trainerFirstName_trainerLastName
+db.getCollectionInfos({ name: "trainer_workloads" })[0].options.validator   # the $jsonSchema
+db.trainer_workloads.insertOne({ trainerUsername: "x" })            # MongoServerError: Document failed validation
+```
+
+```bash
+# MongoDB is down: adding trainings still works; the listener retries each message (up to 1 min apart) and
+# the queue waits in order. Reading a workload answers 503: the service reports DOWN to Eureka.
+docker compose stop mongodb
+docker compose start mongodb     # the waiting messages are processed, nothing goes to the dead letter queue
+```
+
 ```bash
 docker compose logs -f trainer-workload   # one service's logs
 docker compose down                       # add -v to also delete the database volume
@@ -193,7 +223,8 @@ Each image also runs on its own:
 ```bash
 docker run -d -p 8080:8080 gym-crm:1.0                    # standalone profile: H2, no Eureka, no workload calls
 docker run -d -p 8081:8081 -e WORKLOAD_JWT_SECRET=... -e EUREKA_URL=http://<eureka-host>:8761/eureka \
-  -e ACTIVEMQ_URL=tcp://<broker-host>:61616 -e ACTIVEMQ_USER=... -e ACTIVEMQ_PASSWORD=... trainer-workload:1.0
+  -e ACTIVEMQ_URL=tcp://<broker-host>:61616 -e ACTIVEMQ_USER=... -e ACTIVEMQ_PASSWORD=... \
+  -e MONGODB_URI=mongodb://<user>:<password>@<mongo-host>:27017/trainer-workload trainer-workload:1.0
 docker run -d -p 8761:8761 gymcrm-discovery-server:1.0
 ```
 
@@ -305,7 +336,9 @@ Every field is required. A message that can't be processed goes to the dead lett
 - **Processing failed**: the transaction is rolled back and ActiveMQ delivers the message again after 1 s,
   2 s, 4 s; if the 4th attempt fails too, it is moved with a reason such as `Failed 4 times: ...`.
 
-A dead letter doesn't block the queue: the next message is processed normally.
+A dead letter doesn't block the queue: the next message is processed normally. **MongoDB unreachable** is the
+exception: the message itself is fine, so it is retried without limit (the delay doubles up to 1 minute) and
+the queue waits, in order, until MongoDB is back. Nothing is dead-lettered because of an outage.
 
 A workload response:
 
@@ -313,6 +346,50 @@ A workload response:
 {"trainerUsername":"Anna.Lee","trainerFirstName":"Anna","trainerLastName":"Lee","trainerStatus":"ACTIVE",
  "years":[{"year":2026,"months":[{"month":11,"trainingSummaryDuration":105},{"month":12,"trainingSummaryDuration":30}]}]}
 ```
+
+### Trainer Workload storage (MongoDB)
+
+Each trainer has one document in the collection `trainer_workloads` of the database `trainer-workload`
+(class `TrainerWorkload`):
+
+```json
+{
+  "_id": ObjectId("..."),
+  "trainerUsername": "Anna.Lee",
+  "trainerFirstName": "Anna",
+  "trainerLastName": "Lee",
+  "trainerStatus": true,
+  "years": [
+    { "year": 2026, "months": [ { "month": 11, "trainingsSummaryDuration": 105 },
+                                { "month": 12, "trainingsSummaryDuration": 30 } ] }
+  ],
+  "version": 3,
+  "_class": "io.gymcrm.workload.model.TrainerWorkload"
+}
+```
+
+`version` is used for optimistic locking (see below); `_class` is added by Spring Data.
+
+- **Processing an event** (`TrainerWorkloadServiceImpl`): find the document by `trainerUsername`. If there is
+  none, create it with the year and month of the training date and the training's duration. Otherwise find
+  that year and month (adding them if missing) and add the duration to `trainingsSummaryDuration`; a deleted
+  training subtracts it (never below 0; empty months and years are removed). Then save the document. The
+  latest event also updates the name and status.
+- **Repository** (`TrainerWorkloadRepository`, Spring Data): `findByTrainerUsername` (search by username),
+  `save` (update the found document) and `findByTrainerFirstNameAndTrainerLastName` (search by name).
+- **Indexes** (declared on the class, created at start-up): `trainerUsername_unique` on `trainerUsername`, so
+  each trainer has exactly one document, and `trainerFirstName_trainerLastName` on both name fields, for the
+  search by name.
+- **Validation on two levels:**
+  - Before saving, the Bean Validation annotations of the document are checked (`ValidatingEntityCallback`):
+    names not blank, status not null, year 1-9999, month 1-12, duration positive.
+  - MongoDB itself checks every write against the `$jsonSchema` in
+    `trainer-workload/src/main/resources/mongo/trainer_workloads.schema.json`: required fields, `trainerStatus`
+    a boolean, `trainingsSummaryDuration` a number, and the same ranges. It applies to anyone writing to the
+    collection, e.g. from mongosh.
+- **Concurrent updates:** the `version` field (`@Version`) makes a save fail if the document changed since it
+  was read (`OptimisticLockingFailureException`). The message is then retried, re-reads the document and
+  succeeds, so no addition is lost.
 
 Only Gym CRM can call it: each call carries a short-lived JWT (5 minutes) signed with `WORKLOAD_JWT_SECRET`, a
 secret the two services share and that is separate from the one for user tokens. The token must have issuer
@@ -409,6 +486,23 @@ INFO  [5a02a33e-…] TrainerServiceImpl    - Trainer created: Anna.Lee (id 1), s
 INFO  [5a02a33e-…] RestCallLoggingFilter - Response POST /api/trainers 201 in 332 ms, request body: {...}, response body: {"username":"Anna.Lee","password":"***"}
 ```
 
+In Trainer Workload, the same transaction id comes with each message (`transactionId` property): the listener
+puts it in the logs, so every step of processing an event can be traced back to the Gym CRM request. Each step
+is logged (the event, the lookup, the save, the new total), and so is every MongoDB query and update
+(`MongoTemplate` at DEBUG):
+
+```
+INFO  [tx-nosql-2] RestCallLoggingFilter           - Request POST /api/trainings                     (Gym CRM)
+INFO  [tx-nosql-2] JmsTrainerWorkloadPublisher     - Queued ADD of a 45 min training on 2026-11-20 for trainer Nora.Vance ...
+DEBUG [tx-nosql-2] TrainerWorkloadListener         - Received message ID:...:1:1:1:3 (attempt 1)  (Trainer Workload)
+INFO  [tx-nosql-2] TrainerWorkloadServiceImpl      - Processing ADD of 45 min for trainer Nora.Vance in 2026-11
+DEBUG [tx-nosql-2] MongoTemplate                   - find using query: { "trainerUsername" : "Nora.Vance"} ...
+DEBUG [tx-nosql-2] TrainerWorkloadServiceImpl      - Looked up the training summary of trainer Nora.Vance: found, version 1
+DEBUG [tx-nosql-2] MongoTemplate                   - Calling update using query: { "_id" : {...}, "version" : 1} ...
+DEBUG [tx-nosql-2] TrainerWorkloadServiceImpl      - Saved the training summary of trainer Nora.Vance, version 2
+INFO  [tx-nosql-2] TrainerWorkloadServiceImpl      - Trainer Nora.Vance, 2026-11: 120 + 45 = 165 min
+```
+
 ## Monitoring
 
 | Endpoint               | Token needed | Shows                                                               |
@@ -425,6 +519,8 @@ Restrict the public endpoints at the network level on real servers.
 - **Custom metrics:** `gymcrm_registrations_total`, `gymcrm_logins_total` (success, failure, blocked),
   `gymcrm_authentication_failures_total`, `gymcrm_trainings_added_total`, `gymcrm_trainings_duration_minutes`
   and `gymcrm_users_active`.
+- **Trainer Workload's health includes MongoDB.** While MongoDB is down the service reports `DOWN`, so Eureka
+  stops sending reads to it (Gym CRM answers 503) instead of letting them fail one by one.
 - **No broker health check.** Spring's JMS health check is turned off in both services
   (`management.health.jms.enabled: false`): a broker outage only stops adding trainings and deleting trainees,
   so it shouldn't mark the whole service `DOWN` for Docker and Eureka.
@@ -465,9 +561,11 @@ io.gymcrm
 trainer-workload: io.gymcrm.workload
 ├── messaging                    TrainerWorkloadListener (the queue's consumer), WorkloadMessageReader (JSON +
 │                                validation), DeadLetterQueue, MessagingConfig (redelivery with back-off)
-├── model                        TrainerWorkload (years → months → minutes), ActionType
-├── repository                   InMemoryTrainerWorkloadRepository: ConcurrentHashMap, atomic per trainer
-├── service                      TrainerWorkloadServiceImpl: ADD/DELETE, reading
+├── model                        TrainerWorkload (the MongoDB document: years → months → minutes, indexes,
+│                                validation), WorkloadYear, WorkloadMonth, ActionType
+├── repository                   TrainerWorkloadRepository (Spring Data MongoDB), WorkloadMongoConfig
+│                                (Bean Validation before saving, the collection's $jsonSchema validator)
+├── service                      TrainerWorkloadServiceImpl: find by username, create or update, save
 ├── security                     SecurityConfig: JWT check (issuer, audience, scopes)
 └── web                          controller, records, GlobalExceptionHandler, transaction id + call logging
 
@@ -502,21 +600,28 @@ entity classes, and fields such as passwords can't leak by accident.
   the `workload.read` token and the transaction id, a timeout (503), a rejection (401 → 502, the circuit stays
   closed), the circuit opening, and the trainer's workload endpoint (who may see it, empty workloads, status).
 - **`DisabledWorkloadIntegrationTest`** checks that with the integration disabled nothing is sent or called.
-- **Trainer Workload**: unit tests for the model, the repository (including concurrent updates), the service,
-  the controller, `WorkloadMessageReaderTest` and `TrainerWorkloadListenerTest`, and two integration tests:
+- **Trainer Workload**: unit tests for the model, the service (with a mocked repository: lookup, creation,
+  update, delete, save conflicts, the log lines with the transaction id), the controller, the listener
+  (including "MongoDB unreachable is retried, not dead-lettered"), the message reader and the redelivery
+  policy, and integration tests against a real MongoDB (Testcontainers):
+  - `TrainerWorkloadRepositoryTest`: search and update by username, the stored structure and types, optimistic
+    locking, the unique username, the search by name and that it uses the name index (`explain`), Bean
+    Validation before saving, and MongoDB rejecting documents that don't match the `$jsonSchema`.
   - `WorkloadApiIntegrationTest` with real tokens (missing, forged, expired, wrong issuer, audience or scope);
     a POST answers 403, since updates only arrive through the queue.
   - `WorkloadMessagingIntegrationTest` with an in-memory broker: messages processed in order, invalid or
-    unreadable messages moved to the dead letter queue, a failure retried and then processed, and a message
-    that keeps failing moved after 4 attempts without blocking the next one.
+    unreadable messages moved to the dead letter queue, a failure retried and then processed, a message that
+    keeps failing moved after 4 attempts without blocking the next one, and a message retried past 4 attempts
+    while the database is unreachable, then applied.
 - **`ApiDocumentationTest`** checks that the Swagger annotations are complete and agree with the code.
 
 ## Known limitations
 
-- The Trainer Workload service keeps its data in memory: a restart loses it, and trainings added before are
-  then missing there (a later `DELETE` of one is logged as a warning and never makes a month negative).
-- **A message can be processed twice.** ActiveMQ delivers at least once: if the workload service applies a
-  message but crashes before acknowledging it, the message is delivered again and counted twice. A message id
+- Trainings added before the Trainer Workload service existed (or dead-lettered) are missing there; a later
+  `DELETE` of one is logged as a warning and never makes a month negative.
+- **A message can be processed twice.** ActiveMQ delivers at least once: if the workload service saves the
+  document but crashes before acknowledging the message (the MongoDB save and the JMS acknowledgement are not
+  one transaction), the message is delivered again and counted twice. A message id
   remembered by the workload service (an idempotent consumer) would prevent this.
 - **A message can be lost in one narrow case.** The database commits first, then the JMS transaction; if the
   broker fails between the two, the training is saved but its message is gone. A transactional outbox (the

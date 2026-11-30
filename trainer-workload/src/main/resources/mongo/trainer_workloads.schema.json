@@ -1,0 +1,38 @@
+{
+  "bsonType": "object",
+  "title": "Trainer's training summary",
+  "required": ["trainerUsername", "trainerFirstName", "trainerLastName", "trainerStatus", "years"],
+  "properties": {
+    "trainerUsername": { "bsonType": "string", "minLength": 1 },
+    "trainerFirstName": { "bsonType": "string", "minLength": 1 },
+    "trainerLastName": { "bsonType": "string", "minLength": 1 },
+    "trainerStatus": { "bsonType": "bool", "description": "true: active" },
+    "version": { "bsonType": ["int", "long"] },
+    "years": {
+      "bsonType": "array",
+      "items": {
+        "bsonType": "object",
+        "required": ["year", "months"],
+        "properties": {
+          "year": { "bsonType": "int", "minimum": 1, "maximum": 9999 },
+          "months": {
+            "bsonType": "array",
+            "minItems": 1,
+            "items": {
+              "bsonType": "object",
+              "required": ["month", "trainingsSummaryDuration"],
+              "properties": {
+                "month": { "bsonType": "int", "minimum": 1, "maximum": 12 },
+                "trainingsSummaryDuration": {
+                  "bsonType": "number",
+                  "minimum": 1,
+                  "description": "The month's total training minutes"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

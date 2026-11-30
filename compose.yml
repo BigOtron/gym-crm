@@ -3,6 +3,8 @@ x-eureka-url: &eureka-url http://discovery-server:8761/eureka
 x-activemq-url: &activemq-url tcp://activemq:61616?connectionTimeout=2000
 x-activemq-user: &activemq-user ${ACTIVEMQ_USER:-gymcrm}
 x-activemq-password: &activemq-password ${ACTIVEMQ_PASSWORD:-docker-demo-only-broker-password}
+x-mongo-user: &mongo-user ${MONGO_WORKLOAD_USER:-workload}
+x-mongo-password: &mongo-password ${MONGO_WORKLOAD_PASSWORD:-docker-demo-only-mongo-password}
 
 services:
   postgres:
@@ -48,6 +50,35 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # The Trainer Workload service's database: one document per trainer (collection trainer_workloads).
+  mongodb:
+    image: mongo:8.0
+    container_name: gymcrm-mongodb
+    environment:
+      # The administrator, needed to create the service's user below.
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-docker-demo-only-mongo-root-password}
+      # Read by docker/mongodb/create-workload-user.js on the first start.
+      WORKLOAD_DB: trainer-workload
+      WORKLOAD_DB_USER: *mongo-user
+      WORKLOAD_DB_PASSWORD: *mongo-password
+    ports:
+      # For mongosh or MongoDB Compass on the host.
+      - "${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongodb-data:/data/db
+      - ./docker/mongodb:/docker-entrypoint-initdb.d:ro
+    networks:
+      - gymcrm-net
+    healthcheck:
+      # Healthy once the service's user can log in, i.e. after the first-start script has run.
+      test: ["CMD-SHELL", "mongosh --quiet mongodb://$${WORKLOAD_DB_USER}:$${WORKLOAD_DB_PASSWORD}@localhost:27017/trainer-workload --eval 'db.runCommand({ ping: 1 }).ok'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
   discovery-server:
     build:
       context: .
@@ -72,6 +103,7 @@ services:
       ACTIVEMQ_URL: *activemq-url
       ACTIVEMQ_USER: *activemq-user
       ACTIVEMQ_PASSWORD: *activemq-password
+      MONGODB_URI: mongodb://${MONGO_WORKLOAD_USER:-workload}:${MONGO_WORKLOAD_PASSWORD:-docker-demo-only-mongo-password}@mongodb:27017/trainer-workload?serverSelectionTimeoutMS=5000&connectTimeoutMS=2000
     ports:
       - "${WORKLOAD_PORT:-8081}:8081"
     networks:
@@ -81,6 +113,8 @@ services:
       discovery-server:
         condition: service_healthy
       activemq:
+        condition: service_healthy
+      mongodb:
         condition: service_healthy
     restart: unless-stopped
 
@@ -121,3 +155,4 @@ networks:
 volumes:
   gymcrm-data:
   activemq-data:
+  mongodb-data:

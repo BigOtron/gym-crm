@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.cloud.starter.eureka.client)
     implementation(libs.spring.boot.starter.activemq)
+    implementation(libs.spring.boot.starter.data.mongodb)
     implementation(libs.swagger.annotations)
 
     compileOnly(libs.lombok)
@@ -40,6 +41,11 @@ dependencies {
     testImplementation(libs.spring.boot.starter.webmvc.test)
     testImplementation(libs.spring.boot.starter.security.test)
     testImplementation(libs.activemq.broker)
+    // A real MongoDB in Docker for the Spring tests (Docker must be running).
+    testImplementation(libs.spring.boot.starter.data.mongodb.test)
+    testImplementation(libs.spring.boot.testcontainers)
+    testImplementation(libs.testcontainers.junit.jupiter)
+    testImplementation(libs.testcontainers.mongodb)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

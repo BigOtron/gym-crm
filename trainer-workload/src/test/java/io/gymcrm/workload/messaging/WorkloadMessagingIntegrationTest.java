@@ -1,6 +1,7 @@
 package io.gymcrm.workload.messaging;
 
 import io.gymcrm.workload.service.TrainerWorkloadService;
+import io.gymcrm.workload.support.MongoTestContainer;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.Message;
 import jakarta.jms.TextMessage;
@@ -8,6 +9,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.context.ImportTestcontainers;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
@@ -19,6 +22,7 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -33,6 +37,7 @@ import static org.mockito.Mockito.verify;
  * them, and dead letters are read back from the dead letter queue.
  */
 @SpringBootTest(properties = "workload.messaging.redelivery-delay=10ms")
+@ImportTestcontainers(MongoTestContainer.class)
 class WorkloadMessagingIntegrationTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -49,7 +54,7 @@ class WorkloadMessagingIntegrationTest {
     /** Our own template, not the application's: it is not transacted and waits for messages to receive. */
     private JmsTemplate jms;
 
-    /** Every test uses its own trainer, so the shared in-memory data doesn't matter. */
+    /** Every test uses its own trainer, so the documents of other tests don't matter. */
     private final String trainer = "Trainer-" + UUID.randomUUID();
 
     @BeforeEach
@@ -139,6 +144,20 @@ class WorkloadMessagingIntegrationTest {
 
         await("the second attempt succeeds", () -> minutes("2026-11") == 60);
         verify(service, times(2)).apply(argThat(update -> update.trainerUsername().equals(trainer)));
+    }
+
+    @Test
+    void messageIsRetriedUntilTheDatabaseIsBackInsteadOfBeingDeadLettered() throws Exception {
+        DataAccessResourceFailureException down = new DataAccessResourceFailureException("Timed out connecting");
+        doThrow(down).doThrow(down).doThrow(down).doThrow(down).doThrow(down).doCallRealMethod()
+                .when(service).apply(argThat(update -> update.trainerUsername().equals(trainer)));
+
+        send(training("2026-11-03", 60, "ADD"), "tx-db-down");
+
+        await("the message is applied once the database is back", () -> minutes("2026-11") == 60);
+        verify(service, times(6)).apply(argThat(update -> update.trainerUsername().equals(trainer)));
+        jms.setReceiveTimeout(200);
+        assertNull(jms.receive(properties.deadLetterQueue()), "nothing was dead-lettered");
     }
 
     @Test

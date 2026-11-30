@@ -26,6 +26,11 @@ h2 = { module = "com.h2database:h2" }
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }
 spring-boot-starter-activemq = { module = "org.springframework.boot:spring-boot-starter-activemq" }
 activemq-broker = { module = "org.apache.activemq:activemq-broker" }
+spring-boot-starter-data-mongodb = { module = "org.springframework.boot:spring-boot-starter-data-mongodb" }
+spring-boot-starter-data-mongodb-test = { module = "org.springframework.boot:spring-boot-starter-data-mongodb-test" }
+spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }
+testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+testcontainers-mongodb = { module = "org.testcontainers:testcontainers-mongodb" }
 lombok = { module = "org.projectlombok:lombok" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 

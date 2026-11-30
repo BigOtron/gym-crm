@@ -3,10 +3,12 @@ package io.gymcrm.workload.web;
 import io.gymcrm.workload.model.ActionType;
 import io.gymcrm.workload.service.TrainerWorkloadService;
 import io.gymcrm.workload.service.WorkloadUpdate;
+import io.gymcrm.workload.support.MongoTestContainer;
 import io.gymcrm.workload.support.TestTokens;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** The whole REST API with its security, called the way Gym CRM calls it. */
 @SpringBootTest
 @AutoConfigureMockMvc
+@ImportTestcontainers(MongoTestContainer.class)
 class WorkloadApiIntegrationTest {
 
     private static final String READ = TestTokens.bearer("workload.read");
@@ -37,7 +40,7 @@ class WorkloadApiIntegrationTest {
     @Autowired
     private TrainerWorkloadService service;
 
-    /** Every test uses its own trainer, so the shared in-memory data doesn't matter. */
+    /** Every test uses its own trainer, so the documents of other tests don't matter. */
     private final String trainer = "Trainer-" + UUID.randomUUID();
 
     /** Trainings arrive through the queue (see WorkloadMessagingIntegrationTest); here they are applied directly. */

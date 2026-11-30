@@ -4,6 +4,13 @@ spring:
     name: trainer-workload
   profiles:
     default: local
+  mongodb:
+    # The trainers' training summaries. Fail after 5 s instead of the driver's 30 s when MongoDB is down.
+    uri: ${MONGODB_URI:mongodb://localhost:27017/trainer-workload?serverSelectionTimeoutMS=5000&connectTimeoutMS=2000}
+  data:
+    mongodb:
+      # Create the indexes declared on TrainerWorkload (@Indexed, @CompoundIndex) at start-up.
+      auto-index-creation: true
   activemq:
     broker-url: ${ACTIVEMQ_URL:tcp://localhost:61616}
     user: ${ACTIVEMQ_USER:}
@@ -52,6 +59,8 @@ workload:
     max-attempts: 4
     redelivery-delay: 1s
     back-off-multiplier: 2
+    # While MongoDB is down, messages are retried without limit, at most this long apart.
+    max-redelivery-delay: 1m
   logging:
     time-format: HH:mm:ss.SSS
 
@@ -81,5 +90,8 @@ logging:
   level:
     root: INFO
     io.gymcrm: DEBUG
+    # Each MongoDB query and update (e.g. "findOne using query: { "trainerUsername" : "Anna.Lee"}"),
+    # with the transaction id of the event or request.
+    org.springframework.data.mongodb.core.MongoTemplate: DEBUG
     org.springframework: WARN
     com.netflix: WARN

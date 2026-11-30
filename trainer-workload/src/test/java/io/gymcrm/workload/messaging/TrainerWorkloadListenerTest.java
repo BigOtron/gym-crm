@@ -10,6 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.MDC;
+import org.springframework.dao.DataAccessResourceFailureException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -46,7 +47,7 @@ class TrainerWorkloadListenerTest {
         WorkloadMessageReader reader = new WorkloadMessageReader(JsonMapper.builder().build(),
                 Validation.buildDefaultValidatorFactory().getValidator());
         MessagingProperties properties = new MessagingProperties("updates", "updates.DLQ", 4,
-                Duration.ofSeconds(1), 2);
+                Duration.ofSeconds(1), 2, Duration.ofMinutes(1));
         return new TrainerWorkloadListener(reader, service, deadLetters, properties);
     }
 
@@ -94,6 +95,17 @@ class TrainerWorkloadListenerTest {
         listener().onMessage(message);
 
         verify(deadLetters).send(message, "Failed 4 times: java.lang.IllegalStateException: still broken");
+    }
+
+    @Test
+    void unreachableDatabaseIsRetriedEvenAfterTheLastAttempt() throws Exception {
+        DataAccessResourceFailureException down = new DataAccessResourceFailureException("Timed out connecting");
+        doThrow(down).when(service).apply(any());
+
+        assertSame(down, assertThrows(DataAccessResourceFailureException.class,
+                () -> listener().onMessage(message(WorkloadMessageReaderTest.VALID, 9))));
+
+        verifyNoInteractions(deadLetters);
     }
 
     @Test

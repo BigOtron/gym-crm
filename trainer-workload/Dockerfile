@@ -19,7 +19,8 @@ RUN groupadd --system workload && useradd --system --gid workload --no-create-ho
     && mkdir /app/logs && chown workload:workload /app/logs
 COPY --from=build /workspace/trainer-workload/build/libs/trainer-workload.jar app.jar
 USER workload
-# Settings come from environment variables: EUREKA_URL, WORKLOAD_JWT_SECRET, SERVER_PORT.
+# Settings come from environment variables: EUREKA_URL, WORKLOAD_JWT_SECRET, MONGODB_URI, ACTIVEMQ_URL,
+# ACTIVEMQ_USER, ACTIVEMQ_PASSWORD, SERVER_PORT.
 ENV LOGGING_FILE_NAME=/app/logs/trainer-workload.log
 
 EXPOSE 8081

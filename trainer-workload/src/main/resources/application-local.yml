@@ -1,4 +1,9 @@
-# Running on a developer machine. Servers set WORKLOAD_JWT_SECRET instead.
+# Running on a developer machine. Servers set WORKLOAD_JWT_SECRET and MONGODB_URI instead.
+spring:
+  mongodb:
+    # The MongoDB of compose.yml (docker compose up -d mongodb), with its development-only user.
+    uri: ${MONGODB_URI:mongodb://workload:docker-demo-only-mongo-password@localhost:27017/trainer-workload?serverSelectionTimeoutMS=5000&connectTimeoutMS=2000}
+
 workload:
   security:
     jwt:

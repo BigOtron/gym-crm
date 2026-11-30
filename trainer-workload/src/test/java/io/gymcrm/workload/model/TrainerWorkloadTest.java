@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -19,6 +20,22 @@ class TrainerWorkloadTest {
 
     private final TrainerWorkload workload = new TrainerWorkload("Anna.Lee", "Anna", "Lee", true);
 
+    /** year → (month → minutes), to compare in one assertion. */
+    private static Map<Integer, Map<Integer, Integer>> summary(TrainerWorkload workload) {
+        return workload.getYears().stream().collect(Collectors.toMap(WorkloadYear::getYear,
+                year -> year.getMonths().stream().collect(Collectors.toMap(WorkloadMonth::getMonth,
+                        WorkloadMonth::getTrainingsSummaryDuration))));
+    }
+
+    @Test
+    void newTrainerHasNoYears() {
+        assertEquals("Anna.Lee", workload.getTrainerUsername());
+        assertEquals("Anna", workload.getTrainerFirstName());
+        assertEquals("Lee", workload.getTrainerLastName());
+        assertTrue(workload.getTrainerStatus());
+        assertTrue(workload.getYears().isEmpty());
+    }
+
     @Test
     void addsMinutesPerMonth() {
         workload.addMinutes(NOV_2026, 60);
@@ -28,17 +45,17 @@ class TrainerWorkloadTest {
         assertEquals(105, workload.minutesIn(NOV_2026));
         assertEquals(30, workload.minutesIn(DEC_2026));
         assertEquals(0, workload.minutesIn(JAN_2027));
+        assertEquals(Map.of(2026, Map.of(11, 105, 12, 30)), summary(workload));
     }
 
     @Test
-    void groupsByYearThenMonthInAscendingOrder() {
+    void keepsYearsAndMonthsInAscendingOrder() {
         workload.addMinutes(JAN_2027, 10);
         workload.addMinutes(DEC_2026, 20);
         workload.addMinutes(NOV_2026, 30);
 
-        assertEquals(Map.of(2026, Map.of(11, 30, 12, 20), 2027, Map.of(1, 10)), workload.getMinutesByYear());
-        assertEquals(List.of(2026, 2027), List.copyOf(workload.getMinutesByYear().keySet()));
-        assertEquals(List.of(11, 12), List.copyOf(workload.getMinutesByYear().get(2026).keySet()));
+        assertEquals(List.of(2026, 2027), workload.getYears().stream().map(WorkloadYear::getYear).toList());
+        assertEquals(List.of(11, 12), workload.getYears().get(0).getMonths().stream().map(WorkloadMonth::getMonth).toList());
     }
 
     @Test
@@ -58,7 +75,7 @@ class TrainerWorkloadTest {
     }
 
     @Test
-    void removingFromAnUnknownMonthRemovesNothing() {
+    void removingFromAnUnknownMonthOrYearRemovesNothing() {
         workload.addMinutes(NOV_2026, 30);
 
         assertEquals(0, workload.removeMinutes(DEC_2026, 30));
@@ -72,10 +89,10 @@ class TrainerWorkloadTest {
         workload.addMinutes(DEC_2026, 20);
 
         workload.removeMinutes(NOV_2026, 30);
-        assertEquals(Map.of(2026, Map.of(12, 20)), workload.getMinutesByYear());
+        assertEquals(Map.of(2026, Map.of(12, 20)), summary(workload));
 
         workload.removeMinutes(DEC_2026, 20);
-        assertTrue(workload.getMinutesByYear().isEmpty());
+        assertTrue(workload.getYears().isEmpty());
     }
 
     @Test
@@ -85,34 +102,28 @@ class TrainerWorkloadTest {
     }
 
     @Test
+    void rejectsATotalTooLargeForANumber() {
+        workload.addMinutes(NOV_2026, Integer.MAX_VALUE);
+
+        assertThrows(ArithmeticException.class, () -> workload.addMinutes(NOV_2026, 1));
+    }
+
+    @Test
     void updatesTrainerDetails() {
         workload.updateTrainer("Annie", "Leigh", false);
 
-        assertEquals("Anna.Lee", workload.getUsername());
-        assertEquals("Annie", workload.getFirstName());
-        assertEquals("Leigh", workload.getLastName());
-        assertFalse(workload.isActive());
+        assertEquals("Anna.Lee", workload.getTrainerUsername());
+        assertEquals("Annie", workload.getTrainerFirstName());
+        assertEquals("Leigh", workload.getTrainerLastName());
+        assertFalse(workload.getTrainerStatus());
     }
 
     @Test
-    void copyIsIndependent() {
-        workload.addMinutes(NOV_2026, 30);
-        TrainerWorkload copy = workload.copy();
-
-        copy.addMinutes(NOV_2026, 15);
-        copy.updateTrainer("Annie", "Leigh", false);
-
-        assertEquals(30, workload.minutesIn(NOV_2026));
-        assertEquals("Anna", workload.getFirstName());
-        assertEquals(45, copy.minutesIn(NOV_2026));
-    }
-
-    @Test
-    void viewIsReadOnly() {
+    void listsAreReadOnly() {
         workload.addMinutes(NOV_2026, 30);
 
-        assertThrows(UnsupportedOperationException.class, () -> workload.getMinutesByYear().clear());
-        assertThrows(UnsupportedOperationException.class, () -> workload.getMinutesByYear().get(2026).put(12, 5));
+        assertThrows(UnsupportedOperationException.class, () -> workload.getYears().clear());
+        assertThrows(UnsupportedOperationException.class, () -> workload.getYears().get(0).getMonths().clear());
     }
 
     @Test

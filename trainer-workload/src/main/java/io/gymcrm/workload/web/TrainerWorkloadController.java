@@ -52,12 +52,15 @@ public class TrainerWorkloadController {
     }
 
     private static TrainerWorkloadResponse toResponse(TrainerWorkload workload) {
-        List<YearSummary> years = workload.getMinutesByYear().entrySet().stream()
-                .map(year -> new YearSummary(year.getKey(), year.getValue().entrySet().stream()
-                        .map(month -> new MonthSummary(month.getKey(), month.getValue()))
+        List<YearSummary> years = workload.getYears().stream()
+                .map(year -> new YearSummary(year.getYear(), year.getMonths().stream()
+                        .map(month -> new MonthSummary(month.getMonth(), month.getTrainingsSummaryDuration()))
                         .toList()))
                 .toList();
-        return new TrainerWorkloadResponse(workload.getUsername(), workload.getFirstName(),
-                workload.getLastName(), workload.isActive() ? TrainerStatus.ACTIVE : TrainerStatus.INACTIVE, years);
+        // Stored as a boolean; the API keeps the ACTIVE / INACTIVE that Gym CRM already understands.
+        TrainerStatus status = Boolean.TRUE.equals(workload.getTrainerStatus())
+                ? TrainerStatus.ACTIVE : TrainerStatus.INACTIVE;
+        return new TrainerWorkloadResponse(workload.getTrainerUsername(), workload.getTrainerFirstName(),
+                workload.getTrainerLastName(), status, years);
     }
 }

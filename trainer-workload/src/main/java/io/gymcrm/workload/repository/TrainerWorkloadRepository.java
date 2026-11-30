@@ -1,22 +1,28 @@
 package io.gymcrm.workload.repository;
 
 import io.gymcrm.workload.model.TrainerWorkload;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
+import java.util.List;
 import java.util.Optional;
-import java.util.function.UnaryOperator;
 
-/** Where trainers' workloads are kept. */
-public interface TrainerWorkloadRepository {
+/**
+ * The trainers' training summaries in MongoDB (collection {@value TrainerWorkload#COLLECTION}).
+ * <ul>
+ *   <li>Search by username: {@link #findByTrainerUsername}, which uses the unique username index.</li>
+ *   <li>Update by username: change the document found by username and {@code save} it. Thanks to its
+ *       {@code @Version} field, the save replaces the document only if nobody changed it since it was read;
+ *       otherwise it throws an {@code OptimisticLockingFailureException} and the message is retried.</li>
+ *   <li>Search by name: {@link #findByTrainerFirstNameAndTrainerLastName}, which uses the name index.</li>
+ * </ul>
+ * Spring Data generates the queries from the method names.
+ */
+public interface TrainerWorkloadRepository extends MongoRepository<TrainerWorkload, String> {
 
-    /** A copy of the trainer's workload; changing it doesn't change what is stored. */
-    Optional<TrainerWorkload> findByUsername(String username);
+    /** {@code { trainerUsername: ? }} */
+    Optional<TrainerWorkload> findByTrainerUsername(String trainerUsername);
 
-    /**
-     * Changes one trainer's workload as a single atomic step, so two events for the same trainer arriving
-     * at the same time can't overwrite each other. {@code change} gets a copy of the current workload, or
-     * {@code null} if there is none yet, and returns what to store ({@code null} stores nothing).
-     *
-     * @return what was stored, or {@code null}
-     */
-    TrainerWorkload update(String username, UnaryOperator<TrainerWorkload> change);
+    /** {@code { trainerFirstName: ?, trainerLastName: ? }}: exact, case-sensitive match. */
+    List<TrainerWorkload> findByTrainerFirstNameAndTrainerLastName(String trainerFirstName,
+                                                                   String trainerLastName);
 }

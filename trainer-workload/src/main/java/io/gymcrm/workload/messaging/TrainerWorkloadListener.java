@@ -7,6 +7,7 @@ import jakarta.jms.JMSException;
 import jakarta.jms.Message;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jms.annotation.JmsListener;
 import org.springframework.stereotype.Component;
 
@@ -20,7 +21,9 @@ import org.springframework.stereotype.Component;
  *   <li>invalid message (not JSON, required information missing): straight to the dead letter queue, as
  *       retrying can't fix it;</li>
  *   <li>processing fails: the exception rolls the transaction back and ActiveMQ delivers the message
- *       again a little later; on the last attempt it goes to the dead letter queue instead.</li>
+ *       again a little later; on the last attempt it goes to the dead letter queue instead;</li>
+ *   <li>the database is unreachable: retried for as long as it takes (the queue waits), since the message
+ *       itself is fine and would be lost to the dead letter queue for no reason.</li>
  * </ul>
  * One consumer (concurrency 1) processes the messages in the order Gym CRM sent them, so a training's
  * DELETE can't overtake its ADD.
@@ -53,7 +56,8 @@ public class TrainerWorkloadListener {
         MDC.put(TransactionId.MDC_KEY, TransactionId.reuseOrCreate(message.getStringProperty(TRANSACTION_ID)));
         try {
             int attempt = Math.max(1, message.getIntProperty(DELIVERY_COUNT));
-            log.debug("Received message {} (attempt {} of {})", message.getJMSMessageID(), attempt, maxAttempts);
+            // Can exceed max-attempts: while the database is unreachable a message is retried without limit.
+            log.debug("Received message {} (attempt {})", message.getJMSMessageID(), attempt);
 
             WorkloadUpdate update;
             try {
@@ -65,6 +69,10 @@ public class TrainerWorkloadListener {
 
             try {
                 service.apply(update);
+            } catch (DataAccessResourceFailureException e) {
+                log.warn("The database is unreachable, message {} will be retried (attempt {}): {}",
+                        message.getJMSMessageID(), attempt, e.getMessage());
+                throw e;
             } catch (RuntimeException e) {
                 if (attempt < maxAttempts) {
                     log.warn("Attempt {} of {} to process message {} failed, it will be retried: {}", attempt,

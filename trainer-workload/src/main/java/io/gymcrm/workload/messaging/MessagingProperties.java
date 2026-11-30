@@ -12,11 +12,13 @@ import java.time.Duration;
  * @param maxAttempts       how often a message is tried before it goes to the dead letter queue
  * @param redeliveryDelay   the wait before the first retry
  * @param backOffMultiplier each further retry waits this many times longer than the one before
+ * @param maxRedeliveryDelay the longest wait between two attempts, reached while the database is down
  */
 @ConfigurationProperties("workload.messaging")
 public record MessagingProperties(String queue,
                                   String deadLetterQueue,
                                   int maxAttempts,
                                   Duration redeliveryDelay,
-                                  double backOffMultiplier) {
+                                  double backOffMultiplier,
+                                  Duration maxRedeliveryDelay) {
 }
